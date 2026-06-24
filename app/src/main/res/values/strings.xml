@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">phototwin</string>
+    <string name="page_info">Page %1$d of %2$d</string>
+    <string name="items_count">%,d</string>
+    <string name="storage_size">%.1f GB</string>
+    <string name="analysis_progress">Analyzing duplicates... %1$d%%</string>
+    <string name="delete_success">Successfully deleted %1$d photos</string>
+    <string name="analyzing">Analyzing...</string>
+    <string name="scan_photos">Scan Photos</string>
+    <string name="stop_analysis">Stop Analysis</string>
+    <string name="msg_scanning_wait">Analysis is running. Please wait.</string>
+    <string name="msg_updating_gallery">Updating gallery data...</string>
+    <string name="msg_scan_first">Scan photos first</string>
+    <string name="msg_no_analyzed_data">No analyzed data found. Please Scan first.</string>
+    <string name="msg_stopped_by_user">Analysis stopped by user</string>
+    <string name="msg_back_again_exit">Please click BACK again to exit</string>
+    <string name="msg_running_background">Analysis is running in background.</string>
+    <string name="msg_permissions_required">Permissions required to scan photos</string>
+</resources>
