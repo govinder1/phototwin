@@ -10,6 +10,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -46,9 +47,29 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        setupBackPressedHandling()
         checkPermissions()
         setupListeners()
         observeScanState()
+    }
+
+    private fun setupBackPressedHandling() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (GlobalData.isScanning.value) {
+                    Toast.makeText(this@MainActivity, R.string.msg_running_background, Toast.LENGTH_SHORT).show()
+                    return
+                }
+                if (doubleBackToExitPressedOnce) {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    return
+                }
+                doubleBackToExitPressedOnce = true
+                Toast.makeText(this@MainActivity, R.string.msg_back_again_exit, Toast.LENGTH_SHORT).show()
+                Handler(Looper.getMainLooper()).postDelayed({ doubleBackToExitPressedOnce = false }, 2000)
+            }
+        })
     }
 
     override fun onResume() {
@@ -275,19 +296,5 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until binding.bottomNavigation.menu.size()) {
             binding.bottomNavigation.menu.getItem(i).isEnabled = enabled
         }
-    }
-
-    override fun onBackPressed() {
-        if (GlobalData.isScanning.value) {
-            Toast.makeText(this, R.string.msg_running_background, Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (doubleBackToExitPressedOnce) {
-            super.onBackPressed()
-            return
-        }
-        this.doubleBackToExitPressedOnce = true
-        Toast.makeText(this, R.string.msg_back_again_exit, Toast.LENGTH_SHORT).show()
-        Handler(Looper.getMainLooper()).postDelayed({ doubleBackToExitPressedOnce = false }, 2000)
     }
 }

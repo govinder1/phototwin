@@ -9,7 +9,9 @@ import android.widget.Toast
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.govi.phototwin.adapter.DuplicateDisplayItem
 import com.govi.phototwin.adapter.DuplicatesAdapter
@@ -18,12 +20,11 @@ import com.govi.phototwin.model.AppDatabase
 import com.govi.phototwin.model.Photo
 import com.govi.phototwin.util.ImageHashUtil
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import kotlin.concurrent.thread
 import kotlin.math.ceil
 
 class ResultsActivity : AppCompatActivity() {
@@ -63,7 +64,7 @@ class ResultsActivity : AppCompatActivity() {
         setupClickListeners()
         setupPaginationListeners()
 
-        loadData(showInitialLoader = true)
+        observeData()
     }
 
     override fun onResume() {
@@ -145,50 +146,48 @@ class ResultsActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadData(showInitialLoader: Boolean) {
-        if (showInitialLoader) {
-            binding.deleteProgressBar.visibility = View.VISIBLE
-        }
-        
-        lifecycleScope.launch(Dispatchers.Default) {
-            // Wait for GlobalData if it's currently refreshing in MainActivity
-            var attempts = 0
-            while (GlobalData.photoList.value.isEmpty() && attempts < 10) {
-                delay(200)
-                attempts++
-            }
-
-            val photos = GlobalData.photoList.value
-            val analyzedPhotos = photos.filter { it.exactHash != null || it.perceptualHash != null }
-            val duplicateMap = ImageHashUtil.findDuplicates(analyzedPhotos)
-            
-            // Fix: Explicitly sort groups by the most recent date of any photo in the group.
-            // This ensures today's duplicates always appear first regardless of processing order.
-            val groups = duplicateMap.toList().sortedByDescending { group ->
-                group.second.maxOf { it.dateModified }
-            }
-            
-            var totalSavingsBytes = 0L
-            for (group in groups) {
-                val groupPhotos = group.second
-                if (groupPhotos.size > 1) {
-                    val duplicatesInGroup = groupPhotos.drop(1)
-                    for (photo in duplicatesInGroup) {
-                        totalSavingsBytes += photo.size
-                    }
+    /**
+     * Reactively observe the photo list.
+     * This allows partial results to appear while the scan is still running.
+     */
+    private fun observeData() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                GlobalData.photoList.collectLatest { photos ->
+                    processPhotos(photos)
                 }
-            }
-            
-            withContext(Dispatchers.Main) {
-                allDuplicateGroups = groups
-                totalPotentialSavingsMb = totalSavingsBytes / (1024.0 * 1024.0)
-                binding.deleteProgressBar.visibility = View.GONE
-                updateList()
             }
         }
     }
 
-    private fun updateList() {
+    private suspend fun processPhotos(photos: List<Photo>) {
+        withContext(Dispatchers.Default) {
+            // Find duplicates only for photos that have been analyzed (have hashes)
+            val analyzedPhotos = photos.filter { it.exactHash != null || it.perceptualHash != null }
+            val duplicateMap = ImageHashUtil.findDuplicates(analyzedPhotos)
+            
+            // Sort groups by the most recent date modified within the group
+            val sortedGroups = duplicateMap.toList().sortedByDescending { group ->
+                group.second.maxOf { it.dateModified }
+            }
+            
+            var totalSavingsBytes = 0L
+            for (group in sortedGroups) {
+                val groupPhotos = group.second
+                if (groupPhotos.size > 1) {
+                    totalSavingsBytes += groupPhotos.drop(1).sumOf { it.size }
+                }
+            }
+            
+            withContext(Dispatchers.Main) {
+                allDuplicateGroups = sortedGroups
+                totalPotentialSavingsMb = totalSavingsBytes / (1024.0 * 1024.0)
+                updateUI()
+            }
+        }
+    }
+
+    private fun updateUI() {
         val totalGroups = allDuplicateGroups.size
         totalPages = ceil(totalGroups.toDouble() / groupsPerPage).toInt().coerceAtLeast(1)
         
@@ -255,9 +254,9 @@ class ResultsActivity : AppCompatActivity() {
             val intentSenderRequest = IntentSenderRequest.Builder(pendingIntent.intentSender).build()
             deleteLauncher.launch(intentSenderRequest)
         } else {
-            thread {
+            lifecycleScope.launch(Dispatchers.IO) {
                 val deletedCount = performLegacyDeletion(photos)
-                runOnUiThread {
+                withContext(Dispatchers.Main) {
                     handleDeletionSuccess(photos, deletedCount)
                 }
             }
@@ -284,23 +283,17 @@ class ResultsActivity : AppCompatActivity() {
 
     private fun handleDeletionSuccess(photos: List<Photo>, count: Int = -1) {
         val finalCount = if (count == -1) photos.size else count
-        val deletedIds = photos.map { it.id }
+        val deletedIdsSet = photos.map { it.id }.toSet()
         
         lifecycleScope.launch(Dispatchers.IO) {
-            // Persistently remove from Room DB
-            database.photoDao().deleteByIds(deletedIds)
+            database.photoDao().deleteByIds(deletedIdsSet.toList())
             
             withContext(Dispatchers.Main) {
-                val deletedIdsSet = deletedIds.toSet()
+                // Update the state flow to trigger UI update
                 GlobalData.photoList.value = GlobalData.photoList.value.filter { it.id !in deletedIdsSet }
 
                 resetDeletionState()
-                
-                delay(150)
-                
                 Toast.makeText(this@ResultsActivity, "Successfully deleted $finalCount photos", Toast.LENGTH_SHORT).show()
-                
-                loadData(showInitialLoader = false)
             }
         }
     }
